@@ -9,3 +9,6 @@ members = [
     "caemu-components",
     "caemu-testboard",
 ]
+
+[profile.release]
+lto = "thin"

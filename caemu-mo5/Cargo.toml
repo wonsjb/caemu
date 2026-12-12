@@ -7,3 +7,8 @@ edition = "2018"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+caemu = { path = "../caemu" }
+caemu-macro = { path = "../caemu-macro" }
+caemu-components = { path = "../caemu-components" }
+caemu-8bitcpus = { path = "../caemu-8bitcpus" }
+sdl2 = "0.37"

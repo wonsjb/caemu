@@ -1,0 +1,16 @@
+define basesympat s_%s
+define lensympat l_%s
+
+section boot load C000
+section code
+section rodata
+section initgl_start
+section initgl
+section initgl_end
+section start
+section program_end
+section rwdata load 2100
+section bss
+section vectors load FFF0
+
+entry _start

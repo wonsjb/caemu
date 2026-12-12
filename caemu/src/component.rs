@@ -6,6 +6,9 @@ use std::cell::RefCell;
 
 pub trait Component {
     fn eval(&mut self) -> Delay;
+    fn is_source(&self) -> bool {
+        false
+    }
 }
 
 pub trait Connect {
@@ -20,7 +23,9 @@ pub struct In {
 }
 
 pub struct InBus {
-    inputs: Vec<In>
+    inputs: Vec<In>,
+    pin_ids: Vec<usize>,
+    bus: Option<Rc<RefCell<Bus>>>,
 }
 
 pub struct Out {
@@ -29,7 +34,9 @@ pub struct Out {
 }
 
 pub struct OutBus {
-    outputs: Vec<Out>
+    outputs: Vec<Out>,
+    pin_ids: Vec<usize>,
+    bus: Option<Rc<RefCell<Bus>>>,
 }
 
 pub struct InOut {
@@ -38,7 +45,9 @@ pub struct InOut {
 }
 
 pub struct InOutBus {
-    ios: Vec<InOut>
+    ios: Vec<InOut>,
+    pin_ids: Vec<usize>,
+    bus: Option<Rc<RefCell<Bus>>>,
 }
 
 impl In {
@@ -46,6 +55,7 @@ impl In {
         Self {id: id - 1, bus: None}
     }
 
+    #[inline]
     pub fn get(&self) -> Signal {
         match &self.bus {
             Some(bus) => bus.borrow().get(self.id),
@@ -53,9 +63,18 @@ impl In {
         }      
     }
 
+    #[inline]
     pub fn raised(&self) -> bool {
         match &self.bus {
             Some(bus) => bus.borrow().raised(self.id),
+            None => false
+        }
+    }
+
+    #[inline]
+    pub fn fell(&self) -> bool {
+        match &self.bus {
+            Some(bus) => bus.borrow().fell(self.id),
             None => false
         }
     }
@@ -67,46 +86,38 @@ impl In {
 
 impl InBus {
     pub fn new(ids: &[usize]) -> Self {
-        let mut inputs = Vec::new();
+        let mut inputs = Vec::with_capacity(ids.len());
+        let mut pin_ids = Vec::with_capacity(ids.len());
         for id in ids {
             inputs.push(In::new(*id));
+            pin_ids.push(*id - 1);
         }
-        Self {inputs}
+        Self {inputs, pin_ids, bus: None}
     }
 
+    #[inline]
     pub fn get(&self, id: usize) -> Signal {
-        return self.inputs[id].get();
+        self.inputs[id].get()
     }
 
+    #[inline]
     pub fn get_u8(&self) -> u8 {
-        let mut res : u8 = 0;
-        for i in 0..8 {
-            if i < self.inputs.len() {
-                if self.inputs[i].get() == Signal::ONE {
-                    res = res | (1 << i);
-                }
-            } else {
-                break;
-            }
+        match &self.bus {
+            Some(bus) => bus.borrow().get_u8(&self.pin_ids),
+            None => 0,
         }
-        res
     }
 
+    #[inline]
     pub fn get_u16(&self) -> u16 {
-        let mut res : u16 = 0;
-        for i in 0..16 {
-            if i < self.inputs.len() {
-                if self.inputs[i].get() == Signal::ONE {
-                    res = res | (1 << i);
-                }
-            } else {
-                break;
-            }
+        match &self.bus {
+            Some(bus) => bus.borrow().get_u16(&self.pin_ids),
+            None => 0,
         }
-        res
     }
 
     pub fn connect(&mut self, bus:Rc<RefCell<Bus>>) {
+        self.bus = Some(bus.clone());
         for input in self.inputs.iter_mut() {
             input.connect(bus.clone());
         }
@@ -117,6 +128,7 @@ impl Out {
     pub fn new(id: usize) -> Self {
         Self {id: id - 1, bus: None}
     }
+    #[inline]
     pub fn set(&mut self, signal: Signal) {
         if let Some(bus) = &self.bus {
             bus.borrow_mut().set(self.id, signal);
@@ -133,6 +145,7 @@ impl InOut {
         Self {id : id - 1, bus: None}
     }
 
+    #[inline]
     pub fn get(&self) -> Signal {
         match &self.bus {
             Some(bus) => bus.borrow().get(self.id),
@@ -140,9 +153,18 @@ impl InOut {
         }      
     }
 
+    #[inline]
     pub fn raised(&self) -> bool {
         match &self.bus {
             Some(bus) => bus.borrow().raised(self.id),
+            None => false
+        }
+    }
+
+    #[inline]
+    pub fn fell(&self) -> bool {
+        match &self.bus {
+            Some(bus) => bus.borrow().fell(self.id),
             None => false
         }
     }
@@ -151,6 +173,7 @@ impl InOut {
         self.bus = Some(bus)
     }
 
+    #[inline]
     pub fn set(&mut self, signal: Signal) {
         if let Some(bus) = &self.bus {
             bus.borrow_mut().set(self.id, signal);
@@ -160,56 +183,49 @@ impl InOut {
 
 impl InOutBus {
     pub fn new(ids: &[usize]) -> Self {
-        let mut ios = Vec::new();
+        let mut ios = Vec::with_capacity(ids.len());
+        let mut pin_ids = Vec::with_capacity(ids.len());
         for id in ids {
             ios.push(InOut::new(*id));
+            pin_ids.push(*id - 1);
         }
-        Self {ios}
+        Self {ios, pin_ids, bus: None}
     }
 
+    #[inline]
     pub fn get(&self, id: usize) -> Signal {
-        return self.ios[id].get();
+        self.ios[id].get()
     }
 
+    #[inline]
     pub fn set(&mut self, id: usize, signal: Signal) {
         self.ios[id].set(signal);
     }
 
+    #[inline]
     pub fn set_high(&mut self) {
-        for io in self.ios.iter_mut() {
-            io.set(Signal::HIGH);
+        if let Some(bus) = &self.bus {
+            bus.borrow_mut().set_high_pins(&self.pin_ids);
         }
     }
 
+    #[inline]
     pub fn set_u8(&mut self, data: u8) {
-        for i in 0..8 {
-            if i < self.ios.len() {
-                if (data & (1 << i)) != 0{
-                    self.ios[i].set(Signal::ONE);
-                } else {
-                    self.ios[i].set(Signal::ZERO);
-                }
-            } else {
-                break;
-            }
+        if let Some(bus) = &self.bus {
+            bus.borrow_mut().set_u8(&self.pin_ids, data);
         }
     }
 
+    #[inline]
     pub fn get_u8(&self) -> u8 {
-        let mut res : u8 = 0;
-        for i in 0..8 {
-            if i < self.ios.len() {
-                if self.ios[i].get() == Signal::ONE {
-                    res = res | (1 << i);
-                }
-            } else {
-                break;
-            }
+        match &self.bus {
+            Some(bus) => bus.borrow().get_u8(&self.pin_ids),
+            None => 0,
         }
-        res
     }
 
     pub fn connect(&mut self, bus:Rc<RefCell<Bus>>) {
+        self.bus = Some(bus.clone());
         for io in self.ios.iter_mut() {
             io.connect(bus.clone());
         }
@@ -218,52 +234,43 @@ impl InOutBus {
 
 impl OutBus {
     pub fn new(ids: &[usize]) -> Self {
-        let mut outputs = Vec::new();
+        let mut outputs = Vec::with_capacity(ids.len());
+        let mut pin_ids = Vec::with_capacity(ids.len());
         for id in ids {
             outputs.push(Out::new(*id));
+            pin_ids.push(*id - 1);
         }
-        Self {outputs}
+        Self {outputs, pin_ids, bus: None}
     }
 
+    #[inline]
     pub fn set(&mut self, id: usize, signal: Signal) {
         self.outputs[id].set(signal);
     }
 
+    #[inline]
     pub fn set_high(&mut self) {
-        for io in self.outputs.iter_mut() {
-            io.set(Signal::HIGH);
+        if let Some(bus) = &self.bus {
+            bus.borrow_mut().set_high_pins(&self.pin_ids);
         }
     }
 
+    #[inline]
     pub fn set_u8(&mut self, data: u8) {
-        for i in 0..8 {
-            if i < self.outputs.len() {
-                if (data & (1 << i)) != 0{
-                    self.outputs[i].set(Signal::ONE);
-                } else {
-                    self.outputs[i].set(Signal::ZERO);
-                }
-            } else {
-                break;
-            }
+        if let Some(bus) = &self.bus {
+            bus.borrow_mut().set_u8(&self.pin_ids, data);
         }
     }
 
+    #[inline]
     pub fn set_u16(&mut self, data: u16) {
-        for i in 0..16 {
-            if i < self.outputs.len() {
-                if (data & (1 << i)) != 0{
-                    self.outputs[i].set(Signal::ONE);
-                } else {
-                    self.outputs[i].set(Signal::ZERO);
-                }
-            } else {
-                break;
-            }
+        if let Some(bus) = &self.bus {
+            bus.borrow_mut().set_u16(&self.pin_ids, data);
         }
     }
 
     pub fn connect(&mut self, bus:Rc<RefCell<Bus>>) {
+        self.bus = Some(bus.clone());
         for output in self.outputs.iter_mut() {
             output.connect(bus.clone());
         }

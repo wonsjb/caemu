@@ -35,7 +35,6 @@ pub struct SN74LS04N {
 impl Component for SN74LS04N {
     fn eval(&mut self) -> Delay {
         let a = self.a.get_u8();
-        println!("a: {} not a: {}", a, !a);
         self.y.set_u8(!a);
         Delay::from_nanos(22)
     }
@@ -51,17 +50,17 @@ pub struct HC138 {
 }
 
 impl Component for HC138 {
-
     fn eval(&mut self) -> Delay {
+        // E1# (pin 4), E2# (pin 5), E3 (pin 6) -> enabled when E1#=0, E2#=0, E3=1 (enable == 4)
         let enable = self.e.get_u8();
         if enable != 4 {
-            self.y.set_u8(0);
+            self.y.set_u8(0xFF);
         } else {
             let a = self.a.get_u8();
-            let y = 1 << a;
+            let y = !(1u8 << a);
             self.y.set_u8(y);
         }
-        Delay::from_nanos(53)
+        Delay::from_nanos(20)
     }
 }
 
@@ -86,11 +85,60 @@ mod tests {
 
     #[test]
     fn not_test() {
-        // wrap a nand
+        // wrap a not
         let (mut tester, mut board) = Tester::from(&[1], &[2], SN74LS04N::new(), 14);
 
         // test few cases
         tester.test(&mut board, vec![Signal::ZERO], vec![Signal::ONE]);
         tester.test(&mut board, vec![Signal::ONE], vec![Signal::ZERO]);
+    }
+
+    #[test]
+    fn hc138_test() {
+        // Inputs: A0(1), A1(2), A2(3), E1#(4), E2#(5), E3(6); Outputs: Y0#(15), Y1#(14), Y2#(13)
+        let (mut tester, mut board) =
+            Tester::from(&[1, 2, 3, 4, 5, 6], &[15, 14, 13], HC138::new(), 16);
+
+        // Disabled (E3 = 0): all outputs HIGH (ONE)
+        tester.test(
+            &mut board,
+            vec![
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+            ],
+            vec![Signal::ONE, Signal::ONE, Signal::ONE],
+        );
+
+        // Enabled (E1#=0, E2#=0, E3=1), A=0 -> Y0#=0, Y1#=1, Y2#=1
+        tester.test(
+            &mut board,
+            vec![
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ONE,
+            ],
+            vec![Signal::ZERO, Signal::ONE, Signal::ONE],
+        );
+
+        // Enabled, A=2 -> Y0#=1, Y1#=1, Y2#=0
+        tester.test(
+            &mut board,
+            vec![
+                Signal::ZERO,
+                Signal::ONE,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ZERO,
+                Signal::ONE,
+            ],
+            vec![Signal::ONE, Signal::ONE, Signal::ZERO],
+        );
     }
 }

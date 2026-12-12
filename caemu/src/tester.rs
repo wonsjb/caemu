@@ -46,6 +46,10 @@ impl Component for ProbeInput {
         self.out.set(self.value);
         Delay::no_delay()
     }
+
+    fn is_source(&self) -> bool {
+        true
+    }
 }
 
 impl ProbeOutput {
