@@ -72,12 +72,14 @@ pub mod scancode {
 
 pub struct KeyboardState {
     pub pressed: [bool; 64],
+    pub last_out: Option<Signal>,
 }
 
 impl KeyboardState {
     fn new() -> Self {
         Self {
             pressed: [false; 64],
+            last_out: None,
         }
     }
 
@@ -104,8 +106,15 @@ impl Component for MO5Keyboard {
         } else {
             Signal::ONE
         };
-        self.key_out.set(sig);
+        if self.state.last_out != Some(sig) {
+            self.state.last_out = Some(sig);
+            self.key_out.set(sig);
+        }
         Delay::from_nanos(15)
+    }
+
+    fn is_source(&self) -> bool {
+        true
     }
 }
 

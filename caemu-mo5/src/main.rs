@@ -1432,4 +1432,246 @@ mod tests {
         assert_eq!(col_layout.screen_rect.x(), 0);
         assert_eq!(col_layout.screen_rect.right(), 1056);
     }
+
+    fn type_ascii_line_to_open_rom(mo5: &mut Mo5Machine, line: &str) {
+        use scancode::*;
+        for ch in line.bytes() {
+            let (shift, sc) = match ch {
+                b'0' => (false, KEY_0),
+                b'1' => (false, KEY_1),
+                b'2' => (false, KEY_2),
+                b'3' => (false, KEY_3),
+                b'4' => (false, KEY_4),
+                b'5' => (false, KEY_5),
+                b'6' => (false, KEY_6),
+                b'7' => (false, KEY_7),
+                b'8' => (false, KEY_8),
+                b'9' => (false, KEY_9),
+                b'A' => (false, KEY_A),
+                b'B' => (false, KEY_B),
+                b'C' => (false, KEY_C),
+                b'D' => (false, KEY_D),
+                b'E' => (false, KEY_E),
+                b'F' => (false, KEY_F),
+                b'G' => (false, KEY_G),
+                b'H' => (false, KEY_H),
+                b'I' => (false, KEY_I),
+                b'J' => (false, KEY_J),
+                b'K' => (false, KEY_K),
+                b'L' => (false, KEY_L),
+                b'M' => (false, KEY_M),
+                b'N' => (false, KEY_N),
+                b'O' => (false, KEY_O),
+                b'P' => (false, KEY_P),
+                b'Q' => (false, KEY_Q),
+                b'R' => (false, KEY_R),
+                b'S' => (false, KEY_S),
+                b'T' => (false, KEY_T),
+                b'U' => (false, KEY_U),
+                b'V' => (false, KEY_V),
+                b'W' => (false, KEY_W),
+                b'X' => (false, KEY_X),
+                b'Y' => (false, KEY_Y),
+                b'Z' => (false, KEY_Z),
+                b' ' => (false, KEY_SPACE),
+                b',' => (false, KEY_COMMA),
+                b';' => (true, KEY_COMMA),
+                b'.' => (false, KEY_DOT),
+                b'-' => (false, KEY_MINUS),
+                b'=' => (false, KEY_PLUS),
+                b'*' => (false, KEY_STAR),
+                b'/' => (false, KEY_SLASH),
+                b'+' => (true, KEY_PLUS),
+                b':' => (true, KEY_DOT),
+                b'$' => (true, KEY_4),
+                b'^' => (true, KEY_AT),
+                b'&' => (true, KEY_6),
+                b'"' => (true, KEY_2),
+                b'(' => (true, KEY_8),
+                b')' => (true, KEY_9),
+                other => panic!("Unsupported test char: {}", other as char),
+            };
+            if shift {
+                mo5.set_key(KEY_SHIFT, true);
+            }
+            mo5.set_key(sc, true);
+            mo5.step_frame();
+            mo5.set_key(sc, false);
+            if shift {
+                mo5.set_key(KEY_SHIFT, false);
+            }
+            mo5.step_frame();
+        }
+        mo5.set_key(KEY_ENTER, true);
+        mo5.step_frame();
+        mo5.set_key(KEY_ENTER, false);
+        mo5.step_frame();
+    }
+
+    #[test]
+    fn mo5_open_c_rom_end_to_end_test() {
+        let rom_path = Path::new("../mo5-rom/build/mo5.rom");
+        if !rom_path.exists() {
+            return;
+        }
+        let rom = fs::read(rom_path).expect("Failed to read mo5.rom");
+        assert_eq!(rom.len(), 16384);
+
+        let mut mo5 = Mo5Machine::new(Some(&rom), None, None).unwrap();
+        for _ in 0..32 {
+            mo5.step_frame();
+        }
+
+        // 1. Stored BASIC program: FOR/NEXT + &H hex + arithmetic + POKE + RUN
+        type_ascii_line_to_open_rom(&mut mo5, "10 FOR I=1 TO 5:POKE &H3800+I,I*10:NEXT");
+        type_ascii_line_to_open_rom(&mut mo5, "RUN");
+        for _ in 0..10 {
+            mo5.step_frame();
+        }
+        {
+            let ram = &mo5.user_ram.borrow().state.mem;
+            assert_eq!(
+                &ram[0x3801..=0x3805],
+                &[10, 20, 30, 40, 50],
+                "BASIC FOR/NEXT + POKE failed: {:?}",
+                &ram[0x3801..=0x3805]
+            );
+        }
+
+        // 2. Graphics: CLS + filled yellow box + red circle
+        type_ascii_line_to_open_rom(&mut mo5, "CLS:LINE(10,10)-(60,50),3,BF:CIRCLE(160,100),20,1");
+        for _ in 0..110 {
+            mo5.step_frame();
+        }
+        {
+            let forme = mo5.forme_ram.borrow();
+            let couleur = mo5.couleur_ram.borrow();
+            // Pixel (20, 20) inside yellow (3) filled box: row=20, col=2, bit=0x08
+            let box_off = 20 * 40 + 2;
+            assert_ne!(forme.state.mem[box_off] & 0x08, 0, "Expected pixel set in filled box");
+            assert_eq!(couleur.state.mem[box_off] >> 4, 3, "Expected yellow (3) fg color in box");
+
+            // Top of circle (160, 80): row=80, col=20, bit=0x80
+            let circ_off = 80 * 40 + 20;
+            assert_ne!(forme.state.mem[circ_off] & 0x80, 0, "Expected pixel set at circle top");
+            assert_eq!(couleur.state.mem[circ_off] >> 4, 1, "Expected red (1) fg color on circle");
+        }
+
+        // 3. Sound: BEEP and PLAY "T9L8 DO RE MI"
+        let _ = mo5.take_audio_samples();
+        type_ascii_line_to_open_rom(&mut mo5, "BEEP");
+        type_ascii_line_to_open_rom(&mut mo5, "PLAY \"T9L8 DO RE MI\"");
+        for _ in 0..90 {
+            mo5.step_frame();
+        }
+        let samples = mo5.take_audio_samples();
+        let max_s = samples.iter().copied().max().unwrap_or(0);
+        let min_s = samples.iter().copied().min().unwrap_or(0);
+        assert!(
+            max_s > 4000 && min_s < -4000,
+            "Expected strong AC buzzer/PLAY waveform (>4000 / <-4000), got min={} max={}",
+            min_s,
+            max_s
+        );
+
+        // 4. Cassette LOAD "" + RUN from synthetic .k7 tape
+        let k7 = build_synthetic_mo5_k7("TEST", b"10 POKE &H3810,99\r");
+        mo5.load_tape(&k7, String::from("test.k7")).unwrap();
+        mo5.cassette.borrow_mut().state.press_play();
+        type_ascii_line_to_open_rom(&mut mo5, "LOAD \"\"");
+        let mut saw_motor_on = false;
+        for _ in 0..320 {
+            mo5.step_frame();
+            let motor = mo5.cassette.borrow().state.motor_on;
+            if motor {
+                saw_motor_on = true;
+            } else if saw_motor_on {
+                break;
+            }
+        }
+        assert!(saw_motor_on, "Expected cassette motor ON during LOAD \"\"");
+        assert!(
+            !mo5.cassette.borrow().state.motor_on,
+            "Expected cassette motor OFF after LOAD \"\""
+        );
+        type_ascii_line_to_open_rom(&mut mo5, "RUN");
+        for _ in 0..10 {
+            mo5.step_frame();
+        }
+        assert_eq!(
+            mo5.user_ram.borrow().state.mem[0x3810],
+            99,
+            "Expected cassette-loaded BASIC program to POKE 99 into $3810"
+        );
+    }
+
+    #[test]
+    fn mo5_open_c_rom_basic_features_test() {
+        let rom_path = Path::new("../mo5-rom/build/mo5.rom");
+        if !rom_path.exists() {
+            return;
+        }
+        let rom = fs::read(rom_path).expect("Failed to read mo5.rom");
+        assert_eq!(rom.len(), 16384);
+
+        let mut mo5 = Mo5Machine::new(Some(&rom), None, None).unwrap();
+        for _ in 0..32 {
+            mo5.step_frame();
+        }
+
+        // 1. DATA/READ/RESTORE + auto-DIM arrays + ^ power + INT + nested strings + IF..THEN..ELSE
+        type_ascii_line_to_open_rom(&mut mo5, "10 DATA 10,20,30:READ A(0),A(1),A(2):RESTORE:READ X");
+        type_ascii_line_to_open_rom(&mut mo5, "20 POKE &H3800,A(2)+X:POKE $3801,2^5+INT(3)");
+        type_ascii_line_to_open_rom(&mut mo5, "30 S$=\"ABCDEF\":POKE $3802,VAL(RIGHT$(STR$(123),2))");
+        type_ascii_line_to_open_rom(&mut mo5, "40 T$=LEFT$(MID$(S$,2,4),2):IF T$=\"BC\" THEN A=7:B=8 ELSE A=1:B=2");
+        type_ascii_line_to_open_rom(&mut mo5, "50 IF T$=\"NO\" THEN C=7:D=8 ELSE C=3:D=4");
+        type_ascii_line_to_open_rom(&mut mo5, "60 POKE $3803,A:POKE $3804,B:POKE $3805,C:POKE $3806,D");
+        type_ascii_line_to_open_rom(&mut mo5, "RUN");
+        for _ in 0..20 {
+            mo5.step_frame();
+        }
+        {
+            let ram = &mo5.user_ram.borrow().state.mem;
+            assert_eq!(&ram[0x3800..=0x3806], &[40, 35, 23, 7, 8, 3, 4]);
+        }
+
+        // 2. LOCATE, SPC, POS(0), CSRLIN, FRE(0), COLOR ,bg,bd + BOX ...,F
+        type_ascii_line_to_open_rom(&mut mo5, "CLS");
+        for _ in 0..10 {
+            mo5.step_frame();
+        }
+        type_ascii_line_to_open_rom(
+            &mut mo5,
+            "LOCATE 5,4:PRINT SPC(3);:POKE $3807,POS(0):POKE $3808,CSRLIN",
+        );
+        for _ in 0..5 {
+            mo5.step_frame();
+        }
+        type_ascii_line_to_open_rom(&mut mo5, "POKE $3809,FRE(0)/256");
+        for _ in 0..5 {
+            mo5.step_frame();
+        }
+        type_ascii_line_to_open_rom(&mut mo5, "COLOR ,1,5:CLS:BOX (10,10)-(30,30),2,F");
+        for _ in 0..40 {
+            mo5.step_frame();
+        }
+        {
+            let ram = &mo5.user_ram.borrow().state.mem;
+            assert_eq!(ram[0x3807], 9, "Expected POS(0) == 9 after LOCATE 5,4 + SPC(3)");
+            assert_eq!(ram[0x3808], 5, "Expected CSRLIN == 5 after LOCATE 5,4");
+            assert!(ram[0x3809] >= 90, "Expected FRE(0) >= 23040, got {}*256", ram[0x3809]);
+        }
+        {
+            let forme = mo5.forme_ram.borrow();
+            let couleur = mo5.couleur_ram.borrow();
+            let px_off = 20 * 40 + 2; // pixel (20,20): byte 2, bit 0x08
+            assert_ne!(forme.state.mem[px_off] & 0x08, 0, "Expected BOX filled pixel (20,20)");
+            assert_eq!(couleur.state.mem[px_off], 0x21, "Expected fg=2 green, bg=1 red");
+        }
+        assert_eq!(
+            (mo5.pia.borrow().state.ora >> 1) & 0x0F,
+            5,
+            "Expected magenta (5) border after COLOR ,1,5"
+        );
+    }
 }
